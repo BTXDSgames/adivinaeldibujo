@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Sketch Mindreader 🎨🤖</title>
+    <style>
+        body {
+            margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #0f172a; color: #f8fafc; display: flex; flex-direction: column; align-items: center;
+            user-select: none; -webkit-user-select: none;
+        }
+        
+        #header { text-align: center; margin-top: 20px; }
+        #target-word {
+            font-size: 36px; font-weight: 800; color: #38bdf8; background: #1e293b;
+            padding: 10px 30px; border-radius: 50px; display: inline-block; margin-top: 8px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.5); border: 2px solid #334155;
+        }
+
+        #canvas-container {
+            position: relative; margin: 20px 0; box-shadow: 0 20px 40px rgba(0,0,0,0.6);
+            border-radius: 20px; overflow: hidden; background: #1e293b; border: 4px solid #334155;
+        }
+        canvas { display: block; background: #ffffff; cursor: url('https://cdnjs.cloudflare.com/ajax/libs/ionicons/2.0.1/png/512/paintbrush.png'), crosshair; }
+
+        #ui-bar {
+            width: 600px; display: flex; justify-content: space-between; align-items: center;
+            margin-bottom: 15px; font-weight: bold; color: #94a3b8; font-size: 18px;
+        }
+
+        .btn {
+            padding: 12px 24px; font-size: 16px; border: none; border-radius: 12px;
+            cursor: pointer; font-weight: bold; transition: all 0.2s; box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+        }
+        #clear-btn { background-color: #ef4444; color: white; }
+        #clear-btn:hover { background-color: #dc2626; transform: translateY(-1px); }
+        #skip-btn { background-color: #475569; color: white; }
+        #skip-btn:hover { background-color: #334155; transform: translateY(-1px); }
+
+        /* El bloque pensante de la IA */
+        #ai-brain {
+            width: 560px; background: linear-gradient(135deg, #1e1b4b, #311042); color: #38bdf8; padding: 20px;
+            border-radius: 16px; box-shadow: 0 10px 25px rgba(0,0,0,0.5); text-align: center;
+            border: 1px solid #4c1d95; transition: all 0.3s ease;
+        }
+        #ai-status { font-size: 12px; color: #a78bfa; text-transform: uppercase; letter-spacing: 2px; font-weight: bold; }
+        #ai-guess { font-size: 22px; font-weight: 500; margin-top: 8px; color: #f1f5f9; font-style: italic; }
+
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(8, 47, 73, 0.95); display: none; flex-direction: column;
+            justify-content: center; align-items: center; color: #38bdf8; font-size: 32px;
+            font-weight: bold; z-index: 10; text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="header">
+        <div style="font-size: 14px; color: #94a3b8; font-weight: bold; letter-spacing: 1.5px;">DESAFÍO PARA EL ARTISTA:</div>
+        <div id="target-word">Cargando...</div>
+    </div>
+
+    <div id="ui-bar">
+        <div>Aciertos: <span id="score-val" style="color:#38bdf8; font-size:22px;">0</span></div>
+        <div>Tiempo libre: <span id="timer-val" style="color:#f43f5e; font-size:22px;">35s</span></div>
+    </div>
+
+    <div id="canvas-container">
+        <canvas id="paintCanvas" width="600" height="400"></canvas>
+        <div id="status-overlay" class="overlay">¡AJÁ! LO TENGO 🧠</div>
+    </div>
+
+    <div id="ui-bar" style="margin-top: 0;">
+        <button id="clear-btn" class="btn">Lienzo Nuevo</button>
+        <button id="skip-btn" class="btn">Pasar de esto</button>
+    </div>
+
+    <div id="ai-brain">
+        <div id="ai-status">🤖 Mi veredicto (cuando levantes el lápiz):</div>
+        <div id="ai-guess">"Te observo en silencio... Sorpréndeme."</div>
+    </div>
+
+    <script>
+        const wordsPool = ["Casa", "Sol", "Coche", "Cara Feliz", "Arbol", "Nube", "Espada", "Escalera"];
+        let currentTarget = "";
+        let score = 0;
+        let timeLeft = 35; 
+        let timerInterval = null;
+        let gameActive = true;
+
+        // Estructuras de trazo
+        let strokeCount = 0;
+        let bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+        let pointsSample = [];
+
+        const canvas = document.getElementById('paintCanvas');
+        const ctx = canvas.getContext('2d');
+        let drawing = false;
+
+        // Configuración de trazo (Tinta oscura y fluida sobre fondo blanco)
+        ctx.lineWidth = 6.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#0f172a';
+
+        // Listeners Mouse
+        canvas.addEventListener('mousedown', startDrawing);
+        canvas.addEventListener('mousemove', draw);
+        window.addEventListener('mouseup', stopDrawing);
+
+        // Listeners Touch
+        canvas.addEventListener('touchstart', (e) => { startDrawing(e.touches[0]); e.preventDefault(); });
+        canvas.addEventListener('touchmove', (e) => { draw(e.touches[0]); e.preventDefault(); });
+        canvas.addEventListener('touchend', () => stopDrawing());
+
+        function startDrawing(e) {
+            if (!gameActive) return;
+            drawing = true;
+            ctx.beginPath();
+            const { x, y } = getCanvasCoords(e);
+            ctx.moveTo(x, y);
+            recordPoint(x, y);
+        }
+
+        function draw(e) {
+            if (!drawing || !gameActive) return;
+            const { x, y } = getCanvasCoords(e);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+            recordPoint(x, y);
+            // NOTA: Ya no corre la IA en vivo mientras arrastras. Silencio absoluto.
+        }
+
+        // ¡EL MOMENTO DE LA VERDAD!: El usuario levantó el lápiz
+        function stopDrawing() {
+            if (!drawing) return;
+            drawing = false;
+            strokeCount++;
+            
+            // Ejecutar la inferencia con ingenio justo al soltar
+            runWitAIInference();
+        }
+
+        function getCanvasCoords(e) {
+            const rect = canvas.getBoundingClientRect();
+            return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+        }
+
+        function recordPoint(x, y) {
+            if(x < bounds.minX) bounds.minX = x;
+            if(x > bounds.maxX) bounds.maxX = x;
+            if(y < bounds.minY) bounds.minY = y;
+            if(y > bounds.maxY) bounds.maxY = y;
+            pointsSample.push({x, y});
+        }
+
+        function clearCanvas() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            strokeCount = 0;
+            bounds = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+            pointsSample = [];
+            document.getElementById('ai-guess').innerText = '"Lienzo limpio. A ver con qué me sales ahora."';
+        }
+
+        // --- MOTOR DE INFERENCIA CON PERSONALIDAD ---
+        function runWitAIInference() {
+            let totalPoints = pointsSample.length;
+            let width = bounds.maxX - bounds.minX;
+            let height = bounds.maxY - bounds.minY;
+
+            // Si levantó el pincel pero casi no hizo nada
+            if (totalPoints < 15 || width < 20 || height < 20) {
+                document.getElementById('ai-guess').innerText = '"¿Eso es todo? Un par de pixeles no me dicen nada, sigue."';
+                return;
+            }
+
+            let aspect = width / (height || 1);
+            let probs = {};
+            wordsPool.forEach(w => probs[w] = 0);
+
+            // 1. Clasificación por geometría pura
+            if (aspect >= 0.75 && aspect <= 1.3) {
+                probs["Cara Feliz"] = 0.70;
+                probs["Sol"] = 0.65;
+                probs["Casa"] = 0.60;
+            }
+            if (aspect > 1.3) {
+                probs["Coche"] = 0.75;
+                probs["Nube"] = 0.70;
+            }
+            if (aspect < 0.75) {
+                probs["Arbol"] = 0.75;
+                probs["Espada"] = 0.70;
+                probs["Escalera"] = 0.65;
+            }
+
+            // Conseguir el veredicto matemático más alto
+            let topGuess = "";
+            let topScore = -1;
+            for (let word in probs) {
+                if (probs[word] > topScore) {
+                    topScore = probs[word];
+                    topGuess = word;
+                }
+            }
+
+            // Comprobar si el dibujo actual coincide con el objetivo
+            if (topGuess.toLowerCase() === currentTarget.toLowerCase()) {
+                // ¡Acierto!
+                triggerWin();
+            } else {
+                // Fracaso momentáneo: La IA lanza un comentario ingenioso/troll según el trazo
+                triggerWitComment(topGuess);
+            }
+        }
+
+        // Comentarios dinámicos con "talento y picardía"
+        function triggerWitComment(guess) {
+            const brainText = document.getElementById('ai-guess');
+            
+            const comments = [
+                `"A ver... levantaste el lápiz y... ¿eso pretende ser un/a ${guess.toUpperCase()}? Porque le falta bastante amor."`,
+                `"Mmm, tiene toda la estructura de un/a ${guess.toUpperCase()}... pero sé que no es lo que te pedí. ¡Sigue añadiendo trazos!"`,
+                `"Veo intenciones de un/a ${guess.toUpperCase()} ahí, pero mi radar me dice que estás intentando engañarme."`,
+                `"Interesante juego de líneas. Parece un/a ${guess.toUpperCase()}, pero el objetivo es otro. ¡No te rindas!"`
+            ];
+            
+            // Elegir un comentario ingenioso al azar
+            let randomComment = comments[Math.floor(Math.random() * comments.length)];
+            brainText.innerText = randomComment;
+        }
+
+        // --- SISTEMA DEL JUEGO ---
+        function selectNewWord() {
+            let next = wordsPool[Math.floor(Math.random() * wordsPool.length)];
+            while (next === currentTarget) {
+                next = wordsPool[Math.floor(Math.random() * wordsPool.length)];
+            }
+            currentTarget = next;
+            document.getElementById('target-word').innerText = currentTarget;
+            clearCanvas();
+            
+            timeLeft = 35;
+            document.getElementById('timer-val').innerText = timeLeft + "s";
+            document.getElementById('status-overlay').style.display = 'none';
+            gameActive = true;
+
+            clearInterval(timerInterval);
+            timerInterval = setInterval(() => {
+                timeLeft--;
+                document.getElementById('timer-val').innerText = timeLeft + "s";
+                if (timeLeft <= 0) {
+                    clearInterval(timerInterval);
+                    alert(`¡Se acabó! El objeto era: ${currentTarget}. Ponle más ganas al próximo.`);
+                    selectNewWord();
+                }
+            }, 1000);
+        }
+
+        function triggerWin() {
+            clearInterval(timerInterval);
+            gameActive = false;
+            score++;
+            document.getElementById('score-val').innerText = score;
+            
+            const overlay = document.getElementById('status-overlay');
+            overlay.style.display = 'flex';
+            
+            // Felicitación con personalidad
+            overlay.innerHTML = `¡EVALUACIÓN COMPLETADA! 🧠🎯<br><span style="font-size:20px; font-weight:normal; color:#bae6fd;">¡Excelente! Reconocí tu <b>${currentTarget}</b> en cuanto levantaste el pincel.</span>`;
+
+            setTimeout(() => { selectNewWord(); }, 2500);
+        }
+
+        document.getElementById('clear-btn').addEventListener('click', clearCanvas);
+        document.getElementById('skip-btn').addEventListener('click', selectNewWord);
+
+        selectNewWord();
+    </script>
+</body>
+</html>
